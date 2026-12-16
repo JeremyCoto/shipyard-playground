@@ -1,0 +1,33 @@
+name: factory
+
+# Temporary OIDC probe for Phase 5: proves that production verifies a real GitHub Actions token.
+# The factory kit replaces this file in Phase 6.
+on:
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      BASE: https://shipyard-steel.vercel.app
+      PROBE_RUN: 00000000-0000-4000-8000-000000000000
+    steps:
+      - name: No token is refused
+        run: |
+          code=$(curl -s -o body.json -w '%{http_code}' -X POST "$BASE/api/runner/agent-runs/$PROBE_RUN/start")
+          cat body.json; echo; test "$code" = 401 && grep -q missing_token body.json
+      - name: A token for another audience is refused
+        run: |
+          token=$(curl -sf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=not-shipyard" | jq -r .value)
+          code=$(curl -s -o body.json -w '%{http_code}' -X POST -H "Authorization: Bearer $token" "$BASE/api/runner/agent-runs/$PROBE_RUN/start")
+          cat body.json; echo; test "$code" = 401 && grep -q invalid_token body.json
+      - name: A valid token passes every check and reaches the run lookup
+        run: |
+          token=$(curl -sf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=shipyard" | jq -r .value)
+          code=$(curl -s -o body.json -w '%{http_code}' -X POST -H "Authorization: Bearer $token" "$BASE/api/runner/agent-runs/$PROBE_RUN/start")
+          cat body.json; echo; test "$code" = 404 && grep -q run_not_found body.json
