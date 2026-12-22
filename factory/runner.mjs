@@ -5072,7 +5072,7 @@ var recursive = /* @__PURE__ */ new WeakMap();
 var NONE = 0;
 var ASSUMED = 1;
 var PROVEN = 2;
-function isRecursive(inst, stack, resolve2) {
+function isRecursive(inst, stack, resolve3) {
   const cached2 = recursive.get(inst);
   if (cached2 !== void 0)
     return cached2 ? PROVEN : NONE;
@@ -5082,7 +5082,7 @@ function isRecursive(inst, stack, resolve2) {
   let result = NONE;
   const check2 = (child) => {
     if (result !== PROVEN && child?._zod) {
-      const answer = isRecursive(child, stack, resolve2);
+      const answer = isRecursive(child, stack, resolve3);
       if (answer > result)
         result = answer;
     }
@@ -5093,7 +5093,7 @@ function isRecursive(inst, stack, resolve2) {
       const desc = Object.getOwnPropertyDescriptor(sh, key);
       if (spread && !desc.enumerable)
         continue;
-      const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve2) : NONE;
+      const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve3) : NONE;
       if (child > answer)
         answer = child;
     }
@@ -5157,7 +5157,7 @@ function isRecursive(inst, stack, resolve2) {
       break;
     // `$ZodLazy` caches its inner on the def, so a resolved edge is followed exactly
     case "lazy": {
-      const inner = def._cachedInner ?? (resolve2 ? inst._zod.innerType : void 0);
+      const inner = def._cachedInner ?? (resolve3 ? inst._zod.innerType : void 0);
       merge2(inner ? isRecursive(inner, stack, false) : ASSUMED);
       break;
     }
@@ -19742,7 +19742,6 @@ var ROLE_TOOLS = {
       "Bash(bash factory/checks.sh)",
       "Bash(git add -- *)",
       "Bash(git commit *)",
-      "Bash(git push origin HEAD:refs/heads/factory/*)",
       ...GIT_READ
     ],
     maxTurns: 80
@@ -19841,7 +19840,7 @@ import { dirname, join } from "node:path";
 
 // src/exec.ts
 import { spawn } from "node:child_process";
-var exec = (command, args, options) => new Promise((resolve2, reject) => {
+var exec = (command, args, options) => new Promise((resolve3, reject) => {
   const hasInput = options.input !== void 0;
   const child = spawn(command, args, {
     cwd: options.cwd,
@@ -19856,7 +19855,7 @@ var exec = (command, args, options) => new Promise((resolve2, reject) => {
   child.stderr?.setEncoding("utf8").on("data", (chunk) => stderr += chunk);
   child.on("error", reject);
   child.on("close", (code) => {
-    resolve2({ code: code ?? 1, stdout, stderr });
+    resolve3({ code: code ?? 1, stdout, stderr });
   });
   if (child.stdin) {
     child.stdin.on("error", () => void 0);
@@ -20192,10 +20191,9 @@ var NO_USAGE = {
 };
 
 // src/clients/fake.ts
-async function pushBuildNote(task, run) {
+async function commitBuildNote(task, run) {
   const { context: context2, cwd } = task;
-  const branch = context2.job.branch;
-  if (branch === null) throw new Error("The job has no branch to build on");
+  if (context2.job.branch === null) throw new Error("The job has no branch to build on");
   const path = notePath(context2);
   await mkdir(dirname(join(cwd, path)), { recursive: true });
   await writeFile(join(cwd, path), buildNote(context2));
@@ -20209,7 +20207,6 @@ async function pushBuildNote(task, run) {
   await git(run, cwd, ["add", "--", ...paths]);
   const staged = await run("git", ["diff", "--cached", "--quiet"], { cwd });
   if (staged.code !== 0) await commitNote(run, cwd, context2);
-  await git(run, cwd, ["push", "origin", `HEAD:refs/heads/${branch}`]);
 }
 async function commitNote(run, cwd, context2) {
   await git(run, cwd, [
@@ -20231,7 +20228,7 @@ function fakeClient(run) {
       if (role === "intake") artifact = fakeIntake(ctx);
       else if (role === "spec_writer") artifact = fakeSpec(ctx);
       else if (role === "builder") {
-        await pushBuildNote(task, run);
+        await commitBuildNote(task, run);
         artifact = fakeBuild(ctx);
       } else if (role === "approver") artifact = fakeDecision(ctx);
       else if (role.startsWith("reviewer_"))
@@ -20277,8 +20274,8 @@ var RunnerHttpError = class extends Error {
   status;
   code;
 };
-var sleep = (ms) => new Promise((resolve2) => {
-  setTimeout(resolve2, ms);
+var sleep = (ms) => new Promise((resolve3) => {
+  setTimeout(resolve3, ms);
 });
 async function withRetry(attempt, delayMs) {
   for (let i = 1; ; i++) {
@@ -20339,7 +20336,7 @@ function controlPlane(env, token, fetcher, delayMs = BASE_DELAY_MS) {
 
 // src/steps.ts
 import { mkdir as mkdir2, readFile, writeFile as writeFile2 } from "node:fs/promises";
-import { join as join3 } from "node:path";
+import { join as join3, resolve as resolve2 } from "node:path";
 
 // ../core/src/result.ts
 var ok = (value) => ({ ok: true, value });
@@ -20894,6 +20891,100 @@ async function context(deps) {
   }
   return ctx;
 }
+var pushGrantSchema = external_exports.object({
+  token: external_exports.string().min(1),
+  expiresAt: external_exports.string(),
+  repository: external_exports.string().regex(/^[\w.-]+\/[\w.-]+$/),
+  branch: external_exports.string().regex(/^factory\/[\w./-]+$/)
+});
+var pushedSchema = external_exports.object({ branch: external_exports.string(), headSha: external_exports.string().regex(/^[0-9a-f]{40}$/) });
+var BUNDLE_FILE = "branch.bundle";
+var PUSHED_FILE = "pushed.json";
+var GITHUB_API = "https://api.github.com";
+async function bundle(deps) {
+  const { env } = deps;
+  const branch = (await loadContext(env)).job.branch;
+  if (!branch?.startsWith("factory/")) throw new Error(`Not a factory branch: ${String(branch)}`);
+  await mkdir2(outDir(env), { recursive: true });
+  await git(deps.run, deps.cwd, [
+    "bundle",
+    "create",
+    join3(outDir(env), BUNDLE_FILE),
+    `refs/heads/${branch}`
+  ]);
+  return branch;
+}
+async function revoke(deps, grant, log) {
+  try {
+    const res = await deps.fetch(`${GITHUB_API}/installation/token`, {
+      method: "DELETE",
+      headers: {
+        authorization: `Bearer ${grant.token}`,
+        accept: "application/vnd.github+json",
+        "x-github-api-version": "2022-11-28"
+      }
+    });
+    if (res.status === 204) log("Push token revoked");
+    else
+      log(
+        `::warning::GitHub refused to revoke the push token (HTTP ${String(res.status)}); it expires at ${grant.expiresAt}`
+      );
+  } catch {
+    log(
+      `::warning::Could not reach GitHub to revoke the push token; it expires at ${grant.expiresAt}`
+    );
+  }
+}
+async function push(deps, log) {
+  const { env } = deps;
+  const grant = pushGrantSchema.parse(
+    await deps.api.post(`/api/runner/agent-runs/${env.SHIPYARD_AGENT_RUN_ID}/push-token`, {})
+  );
+  const basic = Buffer.from(`x-access-token:${grant.token}`).toString("base64");
+  log(`::add-mask::${grant.token}`);
+  log(`::add-mask::${basic}`);
+  const ref = `refs/heads/${grant.branch}`;
+  const repo = resolve2(deps.cwd, env.SHIPYARD_WORK_DIR, "push");
+  const out = resolve2(deps.cwd, outDir(env));
+  const isolated = { GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1" };
+  const gitIn = (args, extra = {}) => deps.run("git", ["-c", "core.hooksPath=/dev/null", ...args], {
+    cwd: repo,
+    env: { ...isolated, ...extra }
+  });
+  const must = async (args, what) => {
+    const result = await gitIn(args);
+    if (result.code !== 0) throw new Error(`${what} failed: ${result.stderr.trim()}`);
+    return result.stdout.trim();
+  };
+  try {
+    await mkdir2(repo, { recursive: true });
+    await must(["init", "--quiet"], "git init");
+    const bundlePath = join3(out, BUNDLE_FILE);
+    const heads = (await must(["bundle", "list-heads", bundlePath], "Reading the bundle")).split("\n").map((line) => line.trim().split(" ")[1]).filter((name) => name !== void 0);
+    if (heads.length !== 1 || heads[0] !== ref)
+      throw new Error(
+        `Refusing to push: the bundle must hold exactly ${ref}, it holds ${heads.join(", ") || "nothing"}`
+      );
+    await must(["fetch", "--quiet", "--no-tags", bundlePath, `${ref}:${ref}`], "Reading the build");
+    const headSha = await must(["rev-parse", ref], "git rev-parse");
+    const result = await gitIn(
+      ["push", `https://github.com/${grant.repository}.git`, `${ref}:${ref}`],
+      {
+        GIT_CONFIG_COUNT: "1",
+        GIT_CONFIG_KEY_0: "http.https://github.com/.extraheader",
+        GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${basic}`
+      }
+    );
+    if (result.code !== 0) {
+      const reason = (result.stderr.trim() || result.stdout.trim()).split(grant.token).join("***");
+      throw new Error(`git push to ${grant.branch} failed: ${reason}`);
+    }
+    await writeFile2(join3(out, PUSHED_FILE), JSON.stringify({ branch: grant.branch, headSha }));
+    return grant.branch;
+  } finally {
+    await revoke(deps, grant, log);
+  }
+}
 async function agent(deps) {
   const { env } = deps;
   const ctx = await loadContext(env);
@@ -20944,6 +21035,12 @@ async function judge(deps) {
     durationMs: parsed.data.durationMs
   });
 }
+async function headOf(deps, role) {
+  if (role === "gate") return git(deps.run, deps.cwd, ["rev-parse", "HEAD"]);
+  if (role !== "builder") return void 0;
+  const raw = await readFile(join3(outDir(deps.env), PUSHED_FILE), "utf8").catch(() => null);
+  return raw === null ? null : pushedSchema.parse(JSON.parse(raw)).headSha;
+}
 async function readOut(env) {
   const read = (name) => readFile(join3(outDir(env), name), "utf8").catch(() => null);
   const [rawResult, artifact] = await Promise.all([read("result.json"), read("artifact.md")]);
@@ -20962,8 +21059,14 @@ async function complete(deps, failure2) {
     };
   } else {
     const parsed = parseArtifact(ctx.run.artifactKind, artifact);
-    const headSha = ctx.run.role === "builder" || ctx.run.role === "gate" ? await git(deps.run, deps.cwd, ["rev-parse", "HEAD"]) : void 0;
-    report = parsed.ok ? {
+    const headSha = await headOf(deps, ctx.run.role);
+    report = headSha === null ? {
+      status: "failed",
+      error: "The build was never pushed",
+      costUsd: result.costUsd,
+      usage: result.usage,
+      durationMs: result.durationMs
+    } : parsed.ok ? {
       status: "succeeded",
       artifact,
       costUsd: result.costUsd,
@@ -20990,6 +21093,8 @@ var COMMANDS = [
   "start",
   "context",
   "agent",
+  "bundle",
+  "push",
   "checks",
   "verdict",
   "complete",
@@ -21007,14 +21112,15 @@ async function main(argv, io) {
     return 2;
   }
   const env = readEnv(io.env);
-  const needsApi = command !== "agent" && command !== "checks" && command !== "verdict";
+  const needsApi = command !== "agent" && command !== "bundle" && command !== "checks" && command !== "verdict";
   const token = needsApi ? await requestOidcToken(env, io.fetch) : "";
   const deps = {
     env,
     api: controlPlane(env, token, io.fetch),
     run: io.run,
     cwd: io.cwd,
-    client: () => chooseClient(env, io.run)
+    client: () => chooseClient(env, io.run),
+    fetch: io.fetch
   };
   switch (command) {
     case "start":
@@ -21028,6 +21134,12 @@ async function main(argv, io) {
     case "agent":
       io.log(`Model client: ${env.SHIPYARD_MODEL_CLIENT}`);
       await agent(deps);
+      break;
+    case "bundle":
+      io.log(`Bundled ${await bundle(deps)}`);
+      break;
+    case "push":
+      io.log(`Pushed ${await push(deps, io.log)}`);
       break;
     case "checks":
       await checks(deps);
